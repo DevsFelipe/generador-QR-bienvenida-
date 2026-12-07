@@ -28,7 +28,7 @@ export function previewChristmas(sheet,header,mapping){
    let identity;
    if(data.code)identity='code:'+data.rut+':'+plain(data.code);
    else if(data.childRut)identity='rut:'+data.childRut;
-   else {const base=data.rut+':'+plain(data.childName),nth=(counts.get(base)||0)+1;counts.set(base,nth);identity='name:'+base+':'+nth;warnings.push('Sin RUT ni código del niño/a: conserva nombre y orden al reimportar, o utiliza un código estable.');}
+   else {const base=data.rut+':'+plain(data.childName),nth=(counts.get(base)||0)+1;counts.set(base,nth);identity='name:'+base+':'+nth;warnings.push('Sin RUT del niño/a: conserva nombre y orden al reimportar. Para corregir sus datos utiliza Editar.');}
    data.key=createHash('sha256').update(identity).digest('hex');
    const duplicate=identities.get(identity);if(duplicate){errors.push('Niño/a o código repetido en la planilla.');duplicate.errors.push('Niño/a o código repetido en la planilla.');}else identities.set(identity,item);
    if(data.childRut){const key='child-rut:'+data.childRut,other=identities.get(key);if(other&&other!==duplicate){errors.push('RUT del niño/a repetido en la planilla.');other.errors.push('RUT del niño/a repetido en la planilla.');}else identities.set(key,item);}
@@ -49,7 +49,18 @@ export async function saveChristmas(db,eventId,rows,user,session){
  await db.collection('gift_workers').bulkWrite([...families.values()].map(data=>({updateOne:{filter:{eventId,rut:data.rut},update:{$setOnInsert:{eventId,rut:data.rut,nombre:data.nombre,createdAt:new Date()}},upsert:true}})),{session});
  const workers=await db.collection('gift_workers').find({eventId,rut:{$in:[...families.keys()]}},{session}).toArray(),byRut=new Map(workers.map(w=>[w.rut,w]));
  const existing=await db.collection('gift_children').find({eventId,workerId:{$in:workers.map(w=>w._id)}},{session}).toArray(),known=new Map(existing.map(c=>[String(c.workerId)+':'+c.key,c]));
- for(const row of valid){const old=known.get(String(byRut.get(row.data.rut)._id)+':'+row.data.key);if(old&&['childName','childRut','gift','code'].some(k=>(old[k]||'')!==(row.data[k]||'')))throw new ReceptionError('GIFT_IMPORT_CHANGED',409);}
+ const occurrences=new Map();
+ for(const row of valid){
+  const workerId=byRut.get(row.data.rut)._id,bucket=String(workerId)+':'+plain(row.data.childName),nth=occurrences.get(bucket)||0;occurrences.set(bucket,nth+1);
+  let old=known.get(String(workerId)+':'+row.data.key);
+  // Compatibilidad con niños ya cargados con códigos: no crear duplicados al usar la nueva plantilla sin código.
+  if(!old&&!row.data.code){
+   if(row.data.childRut)old=existing.find(c=>String(c.workerId)===String(workerId)&&c.childRut===row.data.childRut);
+   else old=existing.filter(c=>String(c.workerId)===String(workerId)&&plain(c.childName)===plain(row.data.childName))[nth];
+   if(old)row.data.key=old.key;
+  }
+  if(old&&['childName','childRut','gift'].some(k=>row.data[k]&&(old[k]||'')!==row.data[k]))throw new ReceptionError('GIFT_IMPORT_CHANGED',409);
+ }
  const result=await db.collection('gift_children').bulkWrite(valid.map(({data})=>({updateOne:{filter:{eventId,workerId:byRut.get(data.rut)._id,key:data.key},update:{$setOnInsert:{eventId,workerId:byRut.get(data.rut)._id,key:data.key,code:data.code,childName:data.childName,childRut:data.childRut,gift:data.gift,delivery:null,createdAt:new Date()}},upsert:true}})),{session});
  await db.collection('imports').insertOne({eventId,type:'christmas',operator:user._id,at:new Date(),created:result.upsertedCount,skipped:valid.length-result.upsertedCount,rejected:rows.length-valid.length},{session});
  return {workers:workers.length,created:result.upsertedCount,skipped:valid.length-result.upsertedCount,rejected:rows.length-valid.length};

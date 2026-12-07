@@ -64,3 +64,9 @@ test('Anulación por niño conserva los demás regalos e historial y exige admin
 test('Alta manual y Excel con el mismo código usan la misma identidad estable',()=>{
  const r=rows()[0];assert.equal(manualChristmasRow({...r.data,operationId:randomUUID()}).data.key,r.data.key);assert.throws(()=>manualChristmasRow({...r.data,operationId:'x'}));
 });
+test('Nueva plantilla sin código reimporta niños existentes sin duplicar ni perder entregas',async()=>{
+ const f=fixture(),original=rows();original[0].data.childRut='17412047-1';
+ await saveChristmas(f.db,f.event._id,original,f.user);await registerGifts(f.db,f.event,f.input);const before=JSON.stringify(f.records.gift_children);
+ const next=previewChristmas(sheet([['Trabajador ficticio','12345678-5','Ana','17412047-1','Libro'],['Trabajador ficticio','12345678-5','Benjamín','','Juego']]),0,{nombre:0,rut:1,childName:2,childRut:3,gift:4});
+ const result=await saveChristmas(f.db,f.event._id,next,f.user);assert.equal(result.created,0);assert.equal(result.skipped,2);assert.equal(f.records.gift_children.length,2);assert.equal(JSON.stringify(f.records.gift_children),before);
+});
