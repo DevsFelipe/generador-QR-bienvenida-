@@ -6,6 +6,7 @@ import {store} from './store.js';
 import {digest,passwordMatches,mayAccess,sessionToken} from './auth.js';
 import {ReceptionError,objectId,guestView,registerInTransaction} from './checkin.js';
 import {publicRoutes,adminRoutes} from './routes.js';
+import {christmasRoutes} from './christmas-routes.js';
 
 export const app=express();const failures=new Map();
 if(process.env.RECEPTION_TRUST_PROXY==='true')app.set('trust proxy',1);
@@ -25,7 +26,7 @@ app.get('/',(req,res)=>res.sendFile(fileURLToPath(new URL('./public/admin.html',
 app.get('/index.html',(req,res)=>res.redirect('/'));
 app.get('/vendor/jsqr.js',(req,res)=>res.sendFile(fileURLToPath(new URL('../node_modules/jsqr/dist/jsQR.js',import.meta.url))));
 app.use(express.static(fileURLToPath(new URL('./public',import.meta.url))));
-app.get('/e/:slug',(req,res)=>res.sendFile(fileURLToPath(new URL('./public/guest.html',import.meta.url))));
+app.get('/e/:slug',async(req,res)=>{if(!/^[a-f0-9]{32}$/.test(req.params.slug))throw new ReceptionError('NOT_FOUND',404);const event=await(await store()).db.collection('events').findOne({publicSlug:req.params.slug},{projection:{tipo:1}});if(!event)throw new ReceptionError('NOT_FOUND',404);res.sendFile(fileURLToPath(new URL(event.tipo==='navidad'?'./public/christmas.html':'./public/guest.html',import.meta.url)));});
 app.get('/t/:slug',(req,res)=>res.sendFile(fileURLToPath(new URL('./public/transport.html',import.meta.url))));
 app.use('/api/public',publicRoutes);
 app.post('/api/login',async(req,res)=>{
@@ -56,10 +57,11 @@ app.use('/api',async(req,res,next)=>{
 });
 app.get('/api/me',(req,res)=>res.json({username:req.user.username,role:req.user.role,csrf:req.session.csrf}));
 app.post('/api/logout',async(req,res)=>{await(await store()).db.collection('reception_sessions').deleteOne({_id:req.session._id});res.clearCookie('reception',{path:'/'}).json({ok:true});});
+app.use('/api/admin/christmas',christmasRoutes);
 app.use('/api/admin',adminRoutes);
 app.get('/api/events',async(req,res)=>{
  const query=req.user.role==='admin'?{}:{_id:{$in:req.user.eventIds||[]}};
- res.json(await(await store()).db.collection('events').find(query).project({nombre:1,fecha:1,lugar:1,estado:1,timezone:1,transportOpen:1}).sort({createdAt:-1}).toArray());
+ res.json(await(await store()).db.collection('events').find(query).project({nombre:1,fecha:1,lugar:1,estado:1,timezone:1,transportOpen:1,tipo:1}).sort({createdAt:-1}).toArray());
 });
 async function eventAccess(req){const id=objectId(req.params.event);if(!mayAccess(req.user,id))throw new ReceptionError('FORBIDDEN',403);return id;}
 app.post('/api/events/:event/state',async(req,res)=>{

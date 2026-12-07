@@ -16,6 +16,7 @@ import {deleteGuest} from './delete-guest.js';
 import {undoCheckIn} from './undo-checkin.js';
 import {transportEvent,registerTransport,previewTransport,undoTransport} from './transport.js';
 import {attendanceWorkbook} from './attendance-export.js';
+import {registerGifts} from './christmas.js';
 
 export const publicRoutes=express.Router(),adminRoutes=express.Router();
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:5*1024*1024,files:1}});
@@ -31,19 +32,30 @@ publicRoutes.post('/transport/:slug/check-in',async(req,res)=>{
  await consume(db,'bus-rut:'+req.ip+':'+req.params.slug+':'+req.body.rut.replace(/[.\s-]/g,'').toUpperCase(),8,600000);
  res.json(await registerTransport(db,await busPublic(req.params.slug,db),req.body));
 });
-publicRoutes.get('/:slug',async(req,res)=>{const {db}=await store();const e=await eventPublic(req.params.slug,db);res.json({nombre:e.nombre,fecha:e.fecha,lugar:e.lugar,open:e.estado==='recepcion_abierta'});});
+publicRoutes.get('/:slug',async(req,res)=>{const {db}=await store();const e=await eventPublic(req.params.slug,db);res.json({nombre:e.nombre,fecha:e.fecha,lugar:e.lugar,tipo:e.tipo||'evento',open:e.estado==='recepcion_abierta'});});
 publicRoutes.post('/:slug/check-in',async(req,res)=>{
  const {db}=await store();await consume(db,'ip:'+req.ip,300,60000);
  // Validación del formato antes de usar el RUT para limitar intentos. Solo persiste un hash.
  if(typeof req.body.rut!=='string'||req.body.rut.length>30)throw new ReceptionError('INVALID_RUT');
  await consume(db,'rut:'+req.ip+':'+req.params.slug+':'+req.body.rut.replace(/[.\s-]/g,'').toUpperCase(),8,600000);
  const e=await eventPublic(req.params.slug,db);
- res.json(await registerRut(db,e,req.body));
+ if(e.tipo==='navidad'){
+  const {client}=await store(),session=client.startSession();try{res.json(await session.withTransaction(()=>registerGifts(db,e,req.body,session),{readConcern:{level:'snapshot'},writeConcern:{w:'majority'}}));}finally{await session.endSession();}
+ }else res.json(await registerRut(db,e,req.body));
 });
 
 adminRoutes.use((req,res,next)=>{if(req.user.role!=='admin')throw new ReceptionError('FORBIDDEN',403);next();});
-adminRoutes.post('/events',async(req,res)=>{const data={...eventFields(req.body),estado:'borrador',createdAt:new Date()};const result=await(await store()).db.collection('events').insertOne(data);res.json({...data,_id:result.insertedId});});
-adminRoutes.put('/events/:event',async(req,res)=>{const result=await(await store()).db.collection('events').updateOne({_id:objectId(req.params.event)},{$set:eventFields(req.body)});if(!result.matchedCount)throw new ReceptionError('NOT_FOUND',404);res.json({ok:true});});
+
+// Las rutas históricas no escriben nóminas ni transporte en eventos de regalos.
+adminRoutes.use('/events/:event',async(req,res,next)=>{
+ if(/^\/(guests|import(?:$|\/)|transport|attendance)/.test(req.url)){
+  const event=await(await store()).db.collection('events').findOne({_id:objectId(req.params.event)},{projection:{tipo:1}});
+  if(event?.tipo==='navidad')throw new ReceptionError('NOT_RECEPTION_EVENT',409);
+ }
+ next();
+});
+adminRoutes.post('/events',async(req,res)=>{if(req.body.tipo&&!['evento','navidad'].includes(req.body.tipo))throw new ReceptionError('INVALID_EVENT');const data={...eventFields(req.body),tipo:req.body.tipo||'evento',estado:'borrador',createdAt:new Date()};const result=await(await store()).db.collection('events').insertOne(data);res.json({...data,_id:result.insertedId});});
+adminRoutes.put('/events/:event',async(req,res)=>{const existing=await(await store()).db.collection('events').findOne({_id:objectId(req.params.event)});if(!existing)throw new ReceptionError('NOT_FOUND',404);if(req.body.tipo&&req.body.tipo!==(existing.tipo||'evento'))throw new ReceptionError('EVENT_TYPE_IMMUTABLE',409);const result=await(await store()).db.collection('events').updateOne({_id:objectId(req.params.event)},{$set:eventFields(req.body)});if(!result.matchedCount)throw new ReceptionError('NOT_FOUND',404);res.json({ok:true});});
 adminRoutes.get('/events/:event/guests',async(req,res)=>{
  const eventId=objectId(req.params.event);res.json(await(await store()).db.collection('guests').find({eventId}).project({nombre:1,rut:1,correo:1,institucion:1,mesa:1,menu:1,grupoFamiliar:1,numeroNinos:1,nombreColaborador:1,activo:1,checkIn:1,transportPlan:1,transportCheckIn:1}).sort({nombre:1}).limit(5000).toArray());
 });

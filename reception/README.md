@@ -116,3 +116,18 @@ Referencias: [jsQR](https://github.com/cozmo/jsQR), [operaciones atómicas del d
 - Las rutas de transporte públicas conservan validación de RUT y límites de consultas. No exponen la nómina, correos ni RUT en la respuesta de confirmación. Las operaciones administrativas requieren sesión, rol administrador y CSRF.
 
 Verificación local: pruebas automatizadas de transporte, idempotencia, límites, aislamiento por evento, QR estable, cruce de nómina, exportación y anulación; interfaz probada con datos ficticios sin registrar viajes de personas reales.
+
+
+## Navidad DICTUC · retiro de regalos
+
+1. En administración, pulsa **Preparar evento navideño**. Completa nombre, fecha y lugar; guarda un evento nuevo de tipo `navidad`. No cambies ni reutilices un paseo histórico. El tipo queda fijo después de guardar.
+2. Descarga la plantilla de regalos. Cada fila representa un niño/a y su regalo; el nombre y RUT del trabajador pueden repetirse. Solo esos dos campos son obligatorios. `nombre niño o niña`, `rut niño o niña` y `regalo` son opcionales. `codigo niño` es opcional pero recomendado como identificador estable dentro del trabajador, especialmente cuando no se conoce el RUT del niño/a.
+3. Selecciona hoja, fila de encabezados y columnas. Revisa errores y advertencias. Un RUT de trabajador repetido con niños diferentes es válido; un RUT de niño/a duplicado o un código repetido se rechaza. Si no hay código ni RUT del niño/a, la identidad depende de nombre y orden entre homónimos; conserva esos valores en reimportaciones o corrige desde Editar.
+4. Guardar la planilla agrega registros nuevos y omite los idénticos ya existentes. Nunca borra personas ni sustituye entregas. Si un registro existente tiene datos distintos, se rechaza la importación completa: corrige desde Editar y actualiza también el Excel antes de reimportar.
+5. Obtén el QR de retiro (su dirección `/e/:slug` permanece estable) y pulsa **Abrir retiro de regalos**. Al confirmar el RUT en la página pública, **todos los regalos pendientes del trabajador se consideran entregados**, según el flujo definido por el organizador. No es una consulta de solo lectura. El formulario lo advierte expresamente.
+6. Los reintentos conservan las entregas originales. Si se agregó después otro niño/a, un nuevo retiro entrega únicamente los pendientes. La confirmación muestra nombres de niños/as, regalos y fechas; no devuelve RUT de niños/as ni correos.
+7. Administración permite agregar niños/as sin Excel, editar datos pendientes, anular por regalo con historial y exportar retiros a Excel. Para corregir datos de un regalo entregado, primero anula ese retiro. Volver a confirmar el RUT entrega todos los pendientes, incluidos los anulados.
+
+Persistencia separada: `gift_workers` y `gift_children`, con índices por evento, trabajador e identidad de niño/a; las anulaciones se archivan en `gift_reversals`. Los eventos sin tipo o con tipo `evento` conservan su recepción, transporte, QR, nómina y reportes anteriores. No hay migración ni borrado de sus registros. La importación y la entrega de varios regalos se ejecutan en transacciones MongoDB; no quedan entregas parciales ante errores. Cierre e ingreso ya en curso siguen la regla existente: cerrar impide comenzar nuevos retiros, pero uno ya iniciado puede terminar.
+
+Pruebas: `test/christmas.test.js` verifica importación con trabajador repetido, campos opcionales, duplicados, aislamiento, reimportación, entregas simultáneas, reintentos y anulación individual. La fecha y lugar del nuevo evento deben completarse con datos reales; no se crean eventos ni niños reales como parte de las pruebas.
