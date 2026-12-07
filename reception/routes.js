@@ -54,7 +54,7 @@ adminRoutes.use('/events/:event',async(req,res,next)=>{
  }
  next();
 });
-adminRoutes.post('/events',async(req,res)=>{if(req.body.tipo&&!['evento','navidad'].includes(req.body.tipo))throw new ReceptionError('INVALID_EVENT');const data={...eventFields(req.body),tipo:req.body.tipo||'evento',estado:'borrador',createdAt:new Date()};const result=await(await store()).db.collection('events').insertOne(data);res.json({...data,_id:result.insertedId});});
+adminRoutes.post('/events',async(req,res)=>{if(!['evento','navidad'].includes(req.body.tipo))throw new ReceptionError('INVALID_EVENT');const data={...eventFields(req.body),tipo:req.body.tipo,estado:'borrador',createdAt:new Date()};const result=await(await store()).db.collection('events').insertOne(data);res.json({...data,_id:result.insertedId});});
 adminRoutes.put('/events/:event',async(req,res)=>{const existing=await(await store()).db.collection('events').findOne({_id:objectId(req.params.event)});if(!existing)throw new ReceptionError('NOT_FOUND',404);if(req.body.tipo&&req.body.tipo!==(existing.tipo||'evento'))throw new ReceptionError('EVENT_TYPE_IMMUTABLE',409);const result=await(await store()).db.collection('events').updateOne({_id:objectId(req.params.event)},{$set:eventFields(req.body)});if(!result.matchedCount)throw new ReceptionError('NOT_FOUND',404);res.json({ok:true});});
 adminRoutes.get('/events/:event/guests',async(req,res)=>{
  const eventId=objectId(req.params.event);res.json(await(await store()).db.collection('guests').find({eventId}).project({nombre:1,rut:1,correo:1,institucion:1,mesa:1,menu:1,grupoFamiliar:1,numeroNinos:1,nombreColaborador:1,activo:1,checkIn:1,transportPlan:1,transportCheckIn:1}).sort({nombre:1}).limit(5000).toArray());
